@@ -1,0 +1,836 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <title>Visor Manzanas — 2D / 3D / Calor + Resumen</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@3.6.1/dist/maplibre-gl.css">
+  <style>
+    html, body { height:100%; margin:0; }
+    #map { height:100%; width:100%; }
+
+    :root{
+      --ink:#0f172a; --muted:#6b7280; --bg:#ffffff; --chip:#f3f4f6; --chip-b:#e5e7eb;
+      --accentG:#ff6a00; --accentA:#00a6c7;
+      --ok:#1b5e20; --bad:#b71c1c;
+    }
+    .panel{position:absolute;z-index:50;top:12px;left:12px;background:var(--bg);border-radius:14px;
+      padding:8px 10px 10px; min-width:260px;max-width:320px;
+      box-shadow:0 8px 24px rgba(0,0,0,.12),0 2px 8px rgba(0,0,0,.08);
+      font:13px/1.35 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--ink); user-select:none}
+    .panel.compact .row{margin:6px 0}
+    .panel-header{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 6px;padding:2px 2px 6px;cursor:move}
+    .title{font-size:14px;font-weight:800;letter-spacing:.2px}
+    .icon-btn{border:1px solid var(--chip-b);background:var(--chip);border-radius:10px;padding:4px 8px;cursor:pointer}
+    .row{display:flex;align-items:center;justify-content:space-between;margin:8px 0;gap:10px;flex-wrap:wrap}
+    .chips{display:flex;gap:8px;flex-wrap:wrap}
+    .chip{border:1px solid var(--chip-b);padding:6px 12px;border-radius:999px;background:var(--chip);cursor:pointer}
+    .chip[data-active="true"]{background:#111;color:#fff;border-color:#111}
+    .legend{display:flex;gap:12px;align-items:center;margin-top:4px}
+    .swatch{width:12px;height:12px;border-radius:3px;border:1px solid rgba(0,0,0,.2)}
+    .btn{display:inline-flex;align-items:center;justify-content:center;padding:6px 10px;border:1px solid var(--chip-b);
+      border-radius:10px;background:#eaeef3;cursor:pointer}
+    .muted{color:var(--muted)}
+    .sel{appearance:none;border:1px solid var(--chip-b);border-radius:10px;padding:6px 10px;background:#fff;min-width:160px}
+    .sec{border-top:1px solid #eef0f3;margin-top:6px;padding-top:6px}
+    .sec-title{font-weight:800;font-size:12px;color:#374151;margin-bottom:4px;text-transform:uppercase;letter-spacing:.3px}
+    .fab{position:absolute;z-index:51;top:12px;left:12px;display:none;background:#111;color:#fff;border:none;border-radius:999px;padding:10px 12px;cursor:pointer;box-shadow:0 10px 24px rgba(0,0,0,.18)}
+    .fab:after{content:"☰";font-size:14px}
+
+    /* Hover + Popups */
+    #hoverTip{
+      position:absolute; z-index:40; pointer-events:none;
+      transform:translate(-50%, calc(-100% - 14px));
+      min-width:320px; max-width:480px;
+      background:#fff; color:#111; border-radius:12px; padding:10px 12px;
+      box-shadow:0 14px 32px rgba(0,0,0,.22);
+      font:13px/1.35 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
+      opacity:0; transition:opacity .15s ease, transform .15s ease;
+      border-top:3px solid var(--accent,#111);
+      display:none;
+    }
+    #hoverTip[data-show="true"]{ opacity:1; transform:translate(-50%, calc(-100% - 10px)); }
+    #hoverTip::after{content:"";position:absolute;left:50%;bottom:-6px;transform:translateX(-50%);
+      border:6px solid transparent;border-top-color:#fff;filter:drop-shadow(0 2px 2px rgba(0,0,0,.08))}
+    .h-top{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px}
+    .h-title{font-weight:800;font-size:14px;color:#111}
+    .h-badge{font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:#f3f4f6;border:1px solid #e6e6e6}
+    .h-compare{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+    .col{border:1px solid #eaeaea;border-radius:10px;background:linear-gradient(180deg,#fff,#fafafa);padding:8px}
+    .col .hdr{display:flex;align-items:center;gap:8px;font-weight:800;margin-bottom:6px}
+    .dot{width:10px;height:10px;border-radius:999px;border:1px solid rgba(0,0,0,.15)}
+    .item .lbl{font-size:11px;color:#6b7280;margin-bottom:2px}
+    .item .val{font-size:13px;font-weight:800}
+    .bar{height:6px;border-radius:999px;background:#eee;overflow:hidden;margin-top:4px}
+    .bar-fill{height:100%;border-radius:999px;opacity:.85}
+    .summary{font-size:12px;color:#374151;margin:-2px 0 6px}
+    .shared{display:flex;gap:8px;align-items:center;margin:0 0 6px}
+    .chip-inv{padding:3px 8px;border-radius:999px;background:#f3f4f6;border:1px solid #e6e6e6;font-size:12px;font-weight:700}
+    .delta{display:inline-block;margin-left:8px;font-size:11px;font-weight:800;padding:2px 6px;border-radius:999px;border:1px solid transparent}
+    .delta.pos{background:#e8f5e9;color:var(--ok);border-color:#c8e6c9}
+    .delta.neg{background:#ffebee;color:var(--bad);border-color:#ffcdd2}
+    .delta.neu{background:#f3f4f6;color:#374151;border-color:#e6e6e6}
+    .maplibregl-popup-content{padding:12px 12px 10px 12px!important;border-radius:12px!important;
+      box-shadow:0 14px 32px rgba(0,0,0,.22);font:13px/1.35 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+    .pop-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px}
+    .pop-tag{font-size:11px;font-weight:700;padding:4px 8px;border-radius:999px;color:#111;background:#f3f4f6;border:1px solid #e6e6e6}
+    .pop-title{font-weight:800;font-size:14px;color:#111}
+    .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:6px 0 10px}
+    .stat{border:1px solid #eaeaea;border-radius:10px;padding:8px;background:linear-gradient(180deg,#fff,#fafafa)}
+    .stat .lbl{font-size:11px;color:#6b7280;margin-bottom:4px}
+    .stat .val{font-size:14px;font-weight:800;color:#111}
+    .divider{height:1px;background:#eee;margin:6px 0 8px}
+    .tbl{border-collapse:collapse;width:100%}.tbl td{padding:8px 10px;border-bottom:1px solid #eee}.tbl td.key{color:#6b7280;width:45%}
+
+    /* Leyenda del calor */
+    .heat-legend{display:flex;align-items:center;gap:8px;margin-top:6px}
+    .gradient{height:10px;border-radius:6px;flex:1;border:1px solid #e6e6e6;
+      background: linear-gradient(90deg,
+        rgba(0,0,0,0) 0%,
+        #99d8ff 10%,
+        #4cc9f0 35%,
+        #f9d423 55%,
+        #f08a24 75%,
+        #e02e2e 100%)}
+
+    /* ====== RESUMEN flotante ====== */
+    .stats-card{
+      position:absolute; z-index:55; top:12px; right:12px;
+      width:320px; max-width:88vw;
+      background:#fff; border-radius:14px; padding:10px 12px;
+      box-shadow:0 12px 28px rgba(0,0,0,.18);
+      font:13px/1.35 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; color:var(--ink);
+      display:none;
+    }
+    .stats-card[data-show="true"]{ display:block; }
+    .stats-card.compact #statsBody{ display:none; } /* contraído */
+    .st-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;cursor:move}
+    .st-title{font-weight:800; font-size:14px}
+    .st-actions{display:flex; gap:6px}
+    .x-btn{border:1px solid var(--chip-b); background:var(--chip); border-radius:10px; padding:4px 8px; cursor:pointer}
+    .meter{height:8px;background:#f1f5f9;border-radius:999px;overflow:hidden}
+    .meter > span{height:100%;display:block}
+    .row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+    .card{border:1px solid #eaeaea;border-radius:10px;background:linear-gradient(180deg,#fff,#fafafa);padding:8px}
+    .card .lbl{font-size:11px;color:#6b7280;margin-bottom:4px}
+    .card .val{font-size:16px;font-weight:800}
+    .delta-big{font-weight:800;font-size:12px;padding:4px 8px;border-radius:999px;display:inline-block}
+    .delta-big.pos{background:#e8f5e9;color:var(--ok);border:1px solid #c8e6c9}
+    .delta-big.neg{background:#ffebee;color:var(--bad);border:1px solid #ffcdd2}
+    .delta-big.neu{background:#f3f4f6;color:#374151;border:1px solid #e6e6e6}
+    .hint{color:#6b7280;font-size:12px}
+    .ref{margin-top:8px;padding:8px;border:1px dashed #e5e7eb;border-radius:10px;background:#fafafa;color:#374151;font-size:12px}
+  </style>
+</head>
+<body>
+  <button id="fab" class="fab" title="Mostrar panel"></button>
+
+  <div class="panel compact" id="ui">
+    <div class="panel-header" id="dragHandle">
+      <div class="title">Capas de manzanas</div>
+      <div style="display:flex; gap:6px">
+        <button id="statsBtn" class="icon-btn" title="Mostrar resumen (R)">Resumen</button>
+        <button id="collapseBtn" class="icon-btn" title="Minimizar panel">−</button>
+      </div>
+    </div>
+
+    <div class="row">
+      <div class="chips" id="chips">
+        <div class="chip" data-mode="grilla" data-active="true">Grilla</div>
+        <div class="chip" data-mode="alturas">Alturas</div>
+        <div class="chip" data-mode="ambas">Ambas</div>
+        <div class="chip" data-mode="calor">Calor</div>
+      </div>
+      <div class="btn" id="zoomBtn" title="Enfocar capa seleccionada">Enfocar</div>
+    </div>
+
+    <div class="row">
+      <span class="muted">Opacidad 2D</span>
+      <input type="range" id="opacity" min="0" max="100" step="1" value="25" style="width:140px">
+    </div>
+
+    <div class="legend">
+      <div style="display:flex;align-items:center;gap:6px;"><span class="swatch" style="background:var(--accentG)"></span><span class="muted">Grilla</span></div>
+      <div style="display:flex;align-items:center;gap:6px;"><span class="swatch" style="background:var(--accentA)"></span><span class="muted">Alturas</span></div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">Vista</div>
+      <div class="row">
+        <div class="chips" id="chips3d">
+          <div class="chip" data-3d="off" data-active="true">2D</div>
+          <div class="chip" data-3d="on">3D</div>
+        </div>
+        <div class="chips" id="basemapChips" title="Cambiar mapa base">
+          <div class="chip" data-base="sat" data-active="true">Satélite</div>
+          <div class="chip" data-base="light">Claro</div>
+        </div>
+      </div>
+    </div>
+
+    <div id="extrudeControls" class="sec" style="display:none">
+      <div class="sec-title">Configuración 3D</div>
+      <div class="row">
+        <span class="muted">Altura por</span>
+        <select id="metric" class="sel">
+          <option value="pob" selected>Población</option>
+          <option value="dens">Densidad (hab/m²)</option>
+        </select>
+      </div>
+      <div class="row" style="width:100%"><span class="muted">Ángulo</span>
+        <input type="range" id="pitch" min="0" max="85" step="1" value="80" style="flex:1">
+        <span class="muted" id="pitchLabel">80°</span>
+      </div>
+      <div class="row" style="width:100%"><span class="muted">Exageración</span>
+        <input type="range" id="exag" min="0.2" max="3" step="0.1" value="1.2" style="flex:1">
+        <span class="muted" id="exagLabel">x 1,2</span>
+      </div>
+      <div class="row" style="width:100%"><span class="muted">Opacidad 3D</span>
+        <input type="range" id="extrudeOpacity" min="40" max="100" step="5" value="95" style="flex:1">
+        <span class="muted" id="extrudeOpacityLabel">95%</span>
+      </div>
+    </div>
+
+    <!-- Calor -->
+    <div id="heatControls" class="sec" style="display:none">
+      <div class="sec-title">Calor (población)</div>
+      <div class="row" style="width:100%"><span class="muted">Intensidad</span>
+        <input type="range" id="heatInt" min="0.2" max="3" step="0.1" value="1.0" style="flex:1">
+        <span class="muted" id="heatIntLabel">1,0</span>
+      </div>
+      <div class="row" style="width:100%"><span class="muted">Radio</span>
+        <input type="range" id="heatRad" min="10" max="60" step="1" value="30" style="flex:1">
+        <span class="muted" id="heatRadLabel">30 px</span>
+      </div>
+      <div class="heat-legend">
+        <span class="muted" style="font-size:12px">Menos</span>
+        <div class="gradient"></div>
+        <span class="muted" style="font-size:12px">Más</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ======= TARJETA RESUMEN ======= -->
+  <div id="statsCard" class="stats-card" aria-live="polite">
+    <div class="st-head" id="statsDrag" title="Arrastra. Doble-click para contraer/expandir">
+      <div class="st-title">Resumen — Población por método</div>
+      <div class="st-actions">
+        <button class="x-btn" id="pinBtn" title="Anclar / Desanclar">📌</button>
+        <button class="x-btn" id="collapseStats" title="Contraer / Expandir">−</button>
+      </div>
+    </div>
+
+    <div id="statsBody">
+      <div class="row2">
+        <div class="card">
+          <div class="lbl">Grilla (total)</div>
+          <div class="val" id="sumG">—</div>
+          <div class="meter" aria-hidden="true"><span id="barG" style="background:var(--accentG);width:0%"></span></div>
+        </div>
+        <div class="card">
+          <div class="lbl">Alturas (total)</div>
+          <div class="val" id="sumA">—</div>
+          <div class="meter" aria-hidden="true"><span id="barA" style="background:var(--accentA);width:0%"></span></div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:8px">
+        <div class="lbl">Variación (Alturas vs Grilla)</div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span id="deltaAbs" class="delta-big neu">—</span>
+          <span id="deltaPct" class="delta-big neu">—</span>
+          <span class="hint">Consejo: usa “Ambas” para explorar diferencias por manzana.</span>
+        </div>
+      </div>
+
+      <!-- NUEVO: Comparación con proyección oficial -->
+      <div class="card" style="margin-top:8px">
+        <div class="lbl">Comparación con proyección oficial (ONE 2025)</div>
+        <div style="display:flex;flex-direction:column;gap:6px">
+          <div class="hint">Oficial: <b id="censoOficial">—</b> hab.</div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+            <div>
+              <div class="lbl" style="margin-bottom:2px">Grilla vs oficial</div>
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                <span id="gVsOffAbs" class="delta-big neu">—</span>
+                <span id="gVsOffPct" class="delta-big neu">—</span>
+              </div>
+            </div>
+            <div>
+              <div class="lbl" style="margin-bottom:2px">Alturas vs oficial</div>
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+                <span id="aVsOffAbs" class="delta-big neu">—</span>
+                <span id="aVsOffPct" class="delta-big neu">—</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="ref">
+        <b>Fuente:</b> Censo Nacional de Población y Vivienda 2022 (ONE, República Dominicana), <i>proyección 2025</i>.
+      </div>
+    </div>
+  </div>
+
+  <div id="map"></div>
+  <div id="hoverTip"></div>
+
+  <script>
+    const COLOR_G = '#ff6a00'; // Grilla
+    const COLOR_A = '#00a6c7'; // Alturas
+    const OFICIAL_2025 = 1074546;      // Proyección ONE 2025 (hab.)
+
+    (function loadLibs(cb){
+      let pending=2; const done=()=>{if(--pending===0)cb()};
+      const add=(src,ok)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=ok;document.head.appendChild(s);};
+      add("https://cdn.jsdelivr.net/npm/maplibre-gl@3.6.1/dist/maplibre-gl.js",()=>{ if(!window.maplibregl) add("https://unpkg.com/maplibre-gl@3.6.1/dist/maplibre-gl.js",done); else done(); });
+      add("https://cdn.jsdelivr.net/npm/@turf/turf@6.5.0/turf.min.js",()=>{ if(!window.turf) add("https://unpkg.com/@turf/turf@6.5.0/turf.min.js",done); else done(); });
+    })(init);
+
+    async function init(){
+      if(!window.maplibregl){alert("No se pudo cargar MapLibre.");return;}
+      const baseStyle={version:8,sources:{},layers:[{id:'bg',type:'background',paint:{'background-color':'#000'}}]};
+      const map=new maplibregl.Map({
+        container:'map',
+        style:baseStyle,
+        center:[-69.9,18.48],
+        zoom:11,
+        maxPitch:85,
+        attributionControl:true
+      });
+      map.addControl(new maplibregl.NavigationControl(),'top-right');
+
+      /* ===== Panel draggable/colapsable ===== */
+      const panel = document.getElementById('ui');
+      const fab   = document.getElementById('fab');
+      const collapseBtn = document.getElementById('collapseBtn');
+      const saved = JSON.parse(localStorage.getItem('visor_panel')||'{}');
+      if(saved.left!=null && saved.top!=null){ panel.style.left=saved.left+'px'; panel.style.top=saved.top+'px'; fab.style.left=saved.left+'px'; fab.style.top=saved.top+'px'; }
+      const setCollapsed = (v)=>{
+        if(v){ panel.style.display='none'; fab.style.display='block'; }
+        else { panel.style.display='block'; fab.style.display='none'; }
+        localStorage.setItem('visor_panel', JSON.stringify({ ...(JSON.parse(localStorage.getItem('visor_panel')||'{}')), collapsed:v, left:panel.offsetLeft, top:panel.offsetTop }));
+      };
+      if(saved.collapsed) setCollapsed(true);
+      collapseBtn.addEventListener('click', ()=>setCollapsed(true));
+      fab.addEventListener('click', ()=>setCollapsed(false));
+      (function makeDraggable(){
+        const handle=document.getElementById('dragHandle');
+        let sx=0, sy=0, ox=0, oy=0, drag=false;
+        handle.addEventListener('mousedown',e=>{ drag=true; sx=e.clientX; sy=e.clientY; ox=panel.offsetLeft; oy=panel.offsetTop; document.body.style.userSelect='none'; });
+        window.addEventListener('mousemove',e=>{
+          if(!drag) return; const dx=e.clientX-sx, dy=e.clientY-sy;
+          const nx=Math.max(8, Math.min(window.innerWidth-80, ox+dx));
+          const ny=Math.max(8, Math.min(window.innerHeight-80, oy+dy));
+          panel.style.left=nx+'px'; panel.style.top=ny+'px'; fab.style.left=nx+'px'; fab.style.top=ny+'px';
+        });
+        window.addEventListener('mouseup',()=>{ if(!drag) return; drag=false; document.body.style.userSelect='';
+          localStorage.setItem('visor_panel', JSON.stringify({ ...(JSON.parse(localStorage.getItem('visor_panel')||'{}')), collapsed:false, left:panel.offsetLeft, top:panel.offsetTop }));
+        });
+      })();
+
+      /* ====== Estado y lógica del RESUMEN ====== */
+      let sums = { grilla:0, alturas:0 };
+      const statsCard   = document.getElementById('statsCard');
+      const statsBtn    = document.getElementById('statsBtn');
+      const pinBtn      = document.getElementById('pinBtn');
+      const collapseSt  = document.getElementById('collapseStats');
+      let pinned = false;
+
+      const statsState = JSON.parse(localStorage.getItem('stats_state')||'{}');
+      const toggleStats = (show)=>{ statsCard.dataset.show = show ? "true" : ""; };
+      const setStatsCollapsed = (v)=>{
+        statsCard.classList.toggle('compact', !!v);
+        localStorage.setItem('stats_state', JSON.stringify({ ...statsState, collapsed: !!v }));
+      };
+
+      // Mostrar por defecto y respetar estado "contraído"
+      toggleStats(true);
+      if(statsState.collapsed) setStatsCollapsed(true);
+
+      // Interacciones
+      statsBtn.addEventListener('click', ()=>toggleStats(statsCard.dataset.show!=="true"));
+      pinBtn.addEventListener('click', ()=>{
+        pinned = !pinned;
+        pinBtn.style.background = pinned ? '#111' : 'var(--chip)';
+        pinBtn.style.color = pinned ? '#fff' : 'inherit';
+      });
+      collapseSt.addEventListener('click', ()=> setStatsCollapsed(!statsCard.classList.contains('compact')));
+      document.getElementById('statsDrag').addEventListener('dblclick', ()=> setStatsCollapsed(!statsCard.classList.contains('compact')));
+      window.addEventListener('keydown', (e)=>{ if(e.key.toLowerCase()==='r') toggleStats(statsCard.dataset.show!=="true"); });
+
+      /* ===== 3D/Calor/Capas ===== */
+      let is3D=false, baseScalePob=1, baseScaleDens=1, maxPobAll=1;
+
+      map.on('load', async ()=>{
+        /* Basemaps */
+        map.addSource('sat',{type:'raster',tiles:[
+          'https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'
+        ],tileSize:256,attribution:'© Esri, Maxar, Earthstar Geographics, and the GIS User Community'});
+        map.addLayer({id:'sat',type:'raster',source:'sat',layout:{visibility:'visible'}});
+        map.addSource('light',{type:'raster',tiles:[
+          'https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png',
+          'https://b.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png',
+          'https://c.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png',
+          'https://d.basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png'
+        ],tileSize:256,attribution:'© OpenStreetMap, © CARTO'});
+        map.addLayer({id:'light',type:'raster',source:'light',layout:{visibility:'none'}});
+        const setBasemap = which=>{
+          map.setLayoutProperty('sat','visibility', which==='sat'?'visible':'none');
+          map.setLayoutProperty('light','visibility', which==='light'?'visible':'none');
+        };
+
+        /* Datos */
+        const grillaPolys=await loadPolys('metodo_grilla.geojson');
+        const alturasPolys=await loadPolys('metodo_alturas.geojson');
+
+        // === SUMAS DE POBLACIÓN (para el resumen) ===
+        sums.grilla  = grillaPolys.reduce((acc,f)=>acc+(f.properties?.pob||0),0);
+        sums.alturas = alturasPolys.reduce((acc,f)=>acc+(f.properties?.pob||0),0);
+        renderStats();                  // pinta la tarjeta con los valores
+        // Proyección oficial en UI
+        document.getElementById('censoOficial').textContent =
+          new Intl.NumberFormat('es-DO').format(OFICIAL_2025);
+        renderVsOficial();              // pinta fidelidad de cada método
+        toggleStats(true);
+
+        if(!grillaPolys.length && !alturasPolys.length){console.warn('No hay polígonos.');return;}
+
+        const maxPob = Math.max(...grillaPolys.map(f=>f.properties.pob||0), ...alturasPolys.map(f=>f.properties.pob||0));
+        const maxDens= Math.max(...grillaPolys.map(f=>f.properties.dens_m2||0), ...alturasPolys.map(f=>f.properties.dens_m2||0));
+        baseScalePob  = maxPob  > 0 ? 200 / maxPob  : 1;
+        baseScaleDens = maxDens > 0 ? 200 / maxDens : 1;
+        maxPobAll = Math.max(1,maxPob);
+
+        map.addSource('grilla',{type:'geojson',data:{type:'FeatureCollection',features:grillaPolys}});
+        map.addSource('alturas',{type:'geojson',data:{type:'FeatureCollection',features:alturasPolys}});
+
+        map.addLayer({id:'grilla-fill',type:'fill',source:'grilla',paint:{'fill-color':COLOR_G,'fill-opacity':0.25}});
+        map.addLayer({id:'grilla-line',type:'line',source:'grilla',paint:{'line-color':COLOR_G,'line-width':1.2}});
+        map.addLayer({id:'alturas-fill',type:'fill',source:'alturas',paint:{'fill-color':COLOR_A,'fill-opacity':0.25}});
+        map.addLayer({id:'alturas-line',type:'line',source:'alturas',paint:{'line-color':COLOR_A,'line-width':1.2}});
+
+        map.addLayer({ id:'grilla-extrude', type:'fill-extrusion', source:'grilla',
+          paint:{ 'fill-extrusion-color':COLOR_G,'fill-extrusion-opacity':0.95,'fill-extrusion-height': 0 },
+          layout:{visibility:'none'}
+        }, 'grilla-line');
+        map.addLayer({ id:'alturas-extrude', type:'fill-extrusion', source:'alturas',
+          paint:{ 'fill-extrusion-color':COLOR_A,'fill-extrusion-opacity':0.95,'fill-extrusion-height': 0 },
+          layout:{visibility:'none'}
+        }, 'alturas-line');
+
+        // Hovers
+        map.addSource('hover-g',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
+        map.addSource('hover-a',{type:'geojson',data:{type:'FeatureCollection',features:[]}});
+        map.addLayer({id:'hover-g-glow',type:'line',source:'hover-g',paint:{'line-color':COLOR_G,'line-width':6,'line-opacity':0.35,'line-blur':2}});
+        map.addLayer({id:'hover-g-line',type:'line',source:'hover-g',paint:{'line-color':COLOR_G,'line-width':3}});
+        map.addLayer({id:'hover-g-fill',type:'fill',source:'hover-g',paint:{'fill-color':COLOR_G,'fill-opacity':0.10}});
+        map.addLayer({id:'hover-a-glow',type:'line',source:'hover-a',paint:{'line-color':COLOR_A,'line-width':6,'line-opacity':0.35,'line-blur':2}});
+        map.addLayer({id:'hover-a-line',type:'line',source:'hover-a',paint:{'line-color':COLOR_A,'line-width':3}});
+        map.addLayer({id:'hover-a-fill',type:'fill',source:'hover-a',paint:{'fill-color':COLOR_A,'fill-opacity':0.10}});
+
+        /* CALOR */
+        const heatBase = grillaPolys.length ? grillaPolys : alturasPolys;
+        const heatPts  = seedHeatPoints(heatBase);
+        const maxW     = Math.max(1, ...heatPts.map(f => (f.properties && +f.properties.w) || 0));
+        map.addSource('calor-pts',{type:'geojson',data:{type:'FeatureCollection',features:heatPts}});
+        const buildHeatPaint = (intensity=1.0, radius=30)=>({
+          'heatmap-weight': ['/', ['sqrt', ['coalesce',['to-number',['get','w']], 0]], Math.sqrt(maxW)],
+          'heatmap-intensity': ['*', intensity, ['interpolate',['linear'],['zoom'], 10, 0.9, 14, 1.2, 17, 1.6]],
+          'heatmap-radius': ['*', radius, ['interpolate',['linear'],['zoom'], 10, 0.8, 14, 1.4, 17, 2.0]],
+          'heatmap-opacity': 0.9,
+          'heatmap-color': [
+            'interpolate',['linear'],['heatmap-density'],
+            0, 'rgba(0,0,0,0)',
+            0.10, '#99d8ff',
+            0.35, '#4cc9f0',
+            0.55, '#f9d423',
+            0.75, '#f08a24',
+            1.00, '#e02e2e'
+          ]
+        });
+        map.addLayer({ id:'heat', type:'heatmap', source:'calor-pts', layout:{visibility:'none'}, paint: buildHeatPaint(1.0,30) });
+        map.addLayer({
+          id:'heat-circles', type:'circle', source:'calor-pts', layout:{visibility:'none'},
+          paint:{
+            'circle-color': [
+              'interpolate',['linear'], ['coalesce',['to-number',['get','w']],0],
+              0,'#99d8ff', 0.25*maxW,'#4cc9f0', 0.50*maxW,'#f9d423', 0.75*maxW,'#f08a24', maxW,'#e02e2e'
+            ],
+            'circle-radius': [
+              'interpolate',['linear'],['zoom'],
+              12, ['interpolate',['linear'], ['coalesce',['to-number',['get','w']],0], 0, 0, maxW, 3],
+              15, ['interpolate',['linear'], ['coalesce',['to-number',['get','w']],0], 0, 2, maxW, 8],
+              18, ['interpolate',['linear'], ['coalesce',['to-number',['get','w']],0], 0, 4, maxW, 16]
+            ],
+            'circle-opacity': ['interpolate',['linear'],['zoom'], 12, 0.15, 14, 0.35, 18, 0.6]
+          }
+        });
+
+        /* Estado inicial */
+        setMode('grilla'); fitTo('grilla');
+
+        /* UI */
+        document.getElementById('opacity').addEventListener('input',e=>{
+          const v=e.target.value/100;
+          map.setPaintProperty('grilla-fill','fill-opacity',v);
+          map.setPaintProperty('alturas-fill','fill-opacity',v);
+        });
+        document.getElementById('zoomBtn').addEventListener('click',()=>fitTo(getMode()));
+        document.getElementById('chips').addEventListener('click',ev=>{
+          const chip=ev.target.closest('.chip'); if(!chip)return; setActive(chip.parentElement,chip); setMode(chip.dataset.mode);
+        });
+        document.getElementById('basemapChips').addEventListener('click',ev=>{
+          const chip=ev.target.closest('.chip'); if(!chip)return; setActive(chip.parentElement,chip); setBasemap(chip.dataset.base);
+        });
+        document.getElementById('chips3d').addEventListener('click',ev=>{
+          const chip=ev.target.closest('.chip'); if(!chip)return;
+          setActive(chip.parentElement,chip);
+          if(getMode()==='calor' && chip.dataset['3d']==='on'){
+            const chip2d = document.querySelector('#chips3d .chip[data-3d="off"]');
+            chip2d.parentElement.querySelectorAll('.chip').forEach(c=>c.dataset.active='false'); chip2d.dataset.active='true';
+            alert('El modo 3D no está disponible en "Calor". Cambia a Grilla/Alturas/Ambas para activar 3D.');
+            return;
+          }
+          toggle3D(chip.dataset['3d']==='on');
+        });
+
+        document.getElementById('pitch').addEventListener('input',()=>{
+          const v=+document.getElementById('pitch').value;
+          document.getElementById('pitchLabel').textContent=`${v}°`;
+          if(is3D) map.setPitch(v);
+        });
+        document.getElementById('metric').addEventListener('change',updateExtrusions);
+        document.getElementById('exag').addEventListener('input',()=>{
+          document.getElementById('exagLabel').textContent='x '+Number(document.getElementById('exag').value).toLocaleString('es-CO');
+          updateExtrusions();
+        });
+        document.getElementById('extrudeOpacity').addEventListener('input',()=>{
+          const v=Number(document.getElementById('extrudeOpacity').value)/100;
+          document.getElementById('extrudeOpacityLabel').textContent=(v*100).toFixed(0)+'%';
+          map.setPaintProperty('grilla-extrude','fill-extrusion-opacity',v);
+          map.setPaintProperty('alturas-extrude','fill-extrusion-opacity',v);
+        });
+
+        document.getElementById('heatInt').addEventListener('input',()=>{
+          const v=+document.getElementById('heatInt').value;
+          document.getElementById('heatIntLabel').textContent=v.toLocaleString('es-CO',{maximumFractionDigits:3});
+          Object.entries(buildHeatPaint(v, +document.getElementById('heatRad').value)).forEach(([k,val])=> map.setPaintProperty('heat', k, val));
+        });
+        document.getElementById('heatRad').addEventListener('input',()=>{
+          const v=+document.getElementById('heatRad').value;
+          document.getElementById('heatRadLabel').textContent=`${v} px`;
+          Object.entries(buildHeatPaint(+document.getElementById('heatInt').value, v)).forEach(([k,val])=> map.setPaintProperty('heat', k, val));
+        });
+
+        /* Interacción */
+        const tip=document.getElementById('hoverTip');
+        const INTERACT_LAYERS=['grilla-fill','alturas-fill','grilla-extrude','alturas-extrude'];
+        const clearHighlights = ()=>{
+          map.getSource('hover-g').setData({type:'FeatureCollection',features:[]});
+          map.getSource('hover-a').setData({type:'FeatureCollection',features:[]});
+        };
+        function showSingleHover(e, layer){
+          if(getMode()==='calor'){ hideHover(); return; }
+          const ft = e.features && e.features[0]; if(!ft){hideHover(); return;}
+          const isG = layer.startsWith('grilla');
+          if (isG) { map.getSource('hover-g').setData({type:'FeatureCollection',features:[ft]}); map.getSource('hover-a').setData({type:'FeatureCollection',features:[]}); }
+          else     { map.getSource('hover-a').setData({type:'FeatureCollection',features:[ft]}); map.getSource('hover-g').setData({type:'FeatureCollection',features:[]}); }
+          const mode = isG ? 'grilla' : 'alturas';
+          tip.style.setProperty('--accent', isG?'var(--accentG)':'var(--accentA)');
+          tip.innerHTML = renderHoverCard(ft, mode);
+          tip.dataset.show = "true"; tip.style.display='block';
+          positionTooltip(tip, e.point.x, e.point.y);
+          map.getCanvas().style.cursor='pointer';
+        }
+        function showCompare(e){
+          if(getMode()==='calor'){ hideHover(); return; }
+          const hits = map.queryRenderedFeatures(e.point, { layers:INTERACT_LAYERS });
+          const g = hits.find(h=>h.layer.id.startsWith('grilla')) || null;
+          const a = hits.find(h=>h.layer.id.startsWith('alturas')) || null;
+          if (!g && !a){ hideHover(); return; }
+          map.getSource('hover-g').setData({type:'FeatureCollection',features: g?[g]:[]});
+          map.getSource('hover-a').setData({type:'FeatureCollection',features: a?[a]:[]});
+          tip.style.setProperty('--accent','#111');
+          tip.innerHTML = renderCompareHover(g, a);
+          tip.dataset.show="true"; tip.style.display='block';
+          positionTooltip(tip, e.point.x, e.point.y);
+          map.getCanvas().style.cursor='pointer';
+        }
+        function hideHover(){ clearHighlights(); tip.dataset.show="false"; tip.style.display='none'; map.getCanvas().style.cursor=''; }
+
+        INTERACT_LAYERS.forEach(layer=>{
+          map.on('mousemove', layer, (e)=>{ const m=getMode(); if(m==='ambas') showCompare(e); else showSingleHover(e, layer); });
+          map.on('mouseleave', layer, hideHover);
+          map.on('click', layer, (e)=>{
+            if(getMode()==='calor') return;
+            const m=getMode();
+            if(m==='ambas'){
+              const hits = map.queryRenderedFeatures(e.point, { layers:INTERACT_LAYERS });
+              const g = hits.find(h=>h.layer.id.startsWith('grilla')) || null;
+              const a = hits.find(h=>h.layer.id.startsWith('alturas')) || null;
+              if (!g && !a) return;
+              const html = renderComparePopup(g, a);
+              new maplibregl.Popup({ closeButton:true, closeOnClick:true, maxWidth:'480px' })
+                .setLngLat(e.lngLat).setHTML(html).addTo(map);
+            }else{
+              const ft = e.features && e.features[0]; if(!ft) return;
+              const mode = layer.startsWith('grilla') ? 'grilla' : 'alturas';
+              const html = renderPopup(ft, mode);
+              new maplibregl.Popup({ closeButton:true, closeOnClick:true, maxWidth:'360px' })
+                .setLngLat(e.lngLat).setHTML(html).addTo(map);
+            }
+          });
+        });
+
+        /* helpers */
+        function getMode(){return document.querySelector('.chip[data-active="true"][data-mode]')?.dataset.mode}
+        function setMode(mode){
+          const vis=(id,show)=>map.setLayoutProperty(id,'visibility',show?'visible':'none');
+          document.getElementById('extrudeControls').style.display = (is3D && mode!=='calor') ? 'block' : 'none';
+          document.getElementById('heatControls').style.display = (mode==='calor') ? 'block' : 'none';
+          if(mode==='calor' && is3D){
+            toggle3D(false);
+            const chip2d = document.querySelector('#chips3d .chip[data-3d="off"]');
+            if(chip2d) { chip2d.parentElement.querySelectorAll('.chip').forEach(c=>c.dataset.active='false'); chip2d.dataset.active='true'; }
+          }
+          const ids2D=['grilla-fill','grilla-line','alturas-fill','alturas-line'];
+          if(mode==='grilla'){ ['grilla-fill','grilla-line'].forEach(id=>vis(id,true)); ['alturas-fill','alturas-line'].forEach(id=>vis(id,false)); }
+          else if(mode==='alturas'){ ['grilla-fill','grilla-line'].forEach(id=>vis(id,false)); ['alturas-fill','alturas-line'].forEach(id=>vis(id,true)); }
+          else if(mode==='ambas'){ ids2D.forEach(id=>vis(id,true)); }
+          else if(mode==='calor'){ ids2D.forEach(id=>vis(id,false)); }
+          if(is3D){
+            if(mode==='grilla'){ vis('grilla-extrude',true); vis('alturas-extrude',false); }
+            else if(mode==='alturas'){ vis('grilla-extrude',false); vis('alturas-extrude',true); }
+            else if(mode==='ambas'){ vis('grilla-extrude',true); vis('alturas-extrude',true); }
+            else { vis('grilla-extrude',false); vis('alturas-extrude',false); }
+          }else{ vis('grilla-extrude',false); vis('alturas-extrude',false); }
+          vis('heat', mode==='calor');
+          vis('heat-circles', mode==='calor');
+        }
+        function fitTo(mode){
+          let b; if(mode==='grilla') b=computeBbox(grillaPolys);
+          else if(mode==='alturas') b=computeBbox(alturasPolys);
+          else b=computeBbox(grillaPolys.concat(alturasPolys));
+          if(b) map.fitBounds(b,{padding:48,duration:0});
+        }
+        function setActive(container,chip){container.querySelectorAll('.chip').forEach(c=>c.dataset.active="false"); chip.dataset.active="true";}
+        function toggle3D(on){
+          is3D=!!on;
+          document.getElementById('extrudeControls').style.display = (is3D && getMode()!=='calor') ? 'block' : 'none';
+          map.setLayoutProperty('grilla-extrude','visibility', is3D && getMode()!=='calor' ? 'visible':'none');
+          map.setLayoutProperty('alturas-extrude','visibility', is3D && getMode()!=='calor' ? 'visible':'none');
+          if(is3D){
+            if(map.setLight) map.setLight({anchor:'viewport', position:[1.15, 210, 30], intensity:0.6});
+            const pitchVal = +document.getElementById('pitch').value || 80;
+            map.easeTo({pitch:pitchVal, bearing:25, duration:600});
+            updateExtrusions(); setMode(getMode());
+          }else{
+            map.easeTo({pitch:0, bearing:0, duration:300});
+          }
+        }
+        function updateExtrusions(){
+          const metric = document.getElementById('metric').value;
+          const exag   = Number(document.getElementById('exag').value);
+          const scale  = (metric==='pob' ? baseScalePob : baseScaleDens) * exag;
+          const prop   = (metric==='pob' ? 'pob' : 'dens_m2');
+          const expr = ['*', ['coalesce', ['to-number', ['get', prop]], 0], scale];
+          map.setPaintProperty('grilla-extrude','fill-extrusion-height', expr);
+          map.setPaintProperty('alturas-extrude','fill-extrusion-height', expr);
+        }
+      });
+
+      /* ====== utils ====== */
+      async function loadPolys(file){
+        try{
+          const r=await fetch(file + (file.includes('?') ? '&' : '?') + (window.__bust||('v='+Date.now())));
+          if(!r.ok){console.warn('No se pudo cargar',file,r.status);return[]}
+          let gj=await r.json(); if(window.turf && turf.rewind) gj=turf.rewind(gj,{reverse:false,mutate:false});
+          const feats=(gj.type==='FeatureCollection')?gj.features:[gj];
+          const onlyPolys=(feats||[]).filter(ft=>['Polygon','MultiPolygon'].includes(ft?.geometry?.type));
+          for(const ft of onlyPolys){
+            const p = ft.properties || {};
+            const pob = getPopFromProps(p);
+            let area  = getAreaFromProps(p);
+            if((area==null || area===0) && window.turf){ try{ area = Math.round(turf.area(ft)); }catch{} }
+            p.pob = (pob!=null)?+pob:null;
+            p.area = (area!=null)?+area:null;
+            p.dens_m2 = (p.pob!=null && p.area>0) ? (p.pob/p.area) : null;
+            ft.properties = p;
+          }
+          return onlyPolys;
+        }catch(err){console.warn('Error leyendo',file,err);return[]}
+      }
+
+      function getPopFromProps(p){
+        const cand = [
+          'POB_Final','POBLACION','POB','POBsum',
+          'pob_final','poblacion','pob','POB_TOTAL','POB_Total','POB_TOT',
+          'POP','pop','pop_total','POP_TOTAL'
+        ];
+        for(const k of cand){ if(p[k]!=null && !Number.isNaN(Number(p[k]))) return Number(p[k]); }
+        for(const [k,v] of Object.entries(p)){ if(/pob/i.test(k) && v!=null && !Number.isNaN(Number(v))) return Number(v); }
+        return null;
+      }
+      function getAreaFromProps(p){
+        const cand = ['area','AREA','Area','AREA_M2','Area_m2','area_m2','AREA_M','area_m'];
+        for(const k of cand){ if(p[k]!=null && !Number.isNaN(Number(p[k]))) return Number(p[k]); }
+        return null;
+      }
+
+      function computeBbox(features){
+        let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
+        for(const ft of features){ if(!ft?.geometry) continue;
+          traverse(ft.geometry.coordinates,(x,y)=>{ if(x<minX)minX=x; if(y<minY)minY=y; if(x>maxX)maxX=x; if(y>maxY)maxY=y; });
+        }
+        return (minX!==Infinity)?[[minX,minY],[maxX,maxY]]:null;
+      }
+      function traverse(coords,cb){ if(!Array.isArray(coords))return; if(typeof coords[0]==='number'){cb(coords[0],coords[1]);return;} for(const c of coords) traverse(c,cb); }
+      function positionTooltip(el,x,y){ el.style.left=x+'px'; el.style.top=y+'px'; }
+      function propsFrom(ft){
+        if(!ft) return null;
+        const p = ft.properties || {};
+        const id  = p.id_manzana || p.ID || p.id || p.MANZANA || null;
+        const pob = getPopFromProps(p);
+        const area = getAreaFromProps(p) ?? p.area ?? null;
+        const dens_m2 = (pob!=null && area>0) ? (pob/area) : null;
+        return { id, pob, area, dens_m2 };
+      }
+      function fmt(n,maxFrac=0){return new Intl.NumberFormat('es-CO',{maximumFractionDigits:maxFrac,minimumFractionDigits:0}).format(+n)}
+      function firstNumber(...vals){for(const v of vals){if(v===null||v===undefined)continue;const num=Number(v);if(!Number.isNaN(num))return num;}return null}
+      function pctChange(base, val){ if(base==null || val==null || base===0) return null; return ((val-base)/base)*100; }
+
+      /* ==== Render de RESUMEN ==== */
+      function renderStats(){
+        const g = sums.grilla || 0;
+        const a = sums.alturas || 0;
+        const max = Math.max(1, g, a);
+        document.getElementById('sumG').textContent = fmt(g);
+        document.getElementById('sumA').textContent = fmt(a);
+        document.getElementById('barG').style.width = (100*g/max).toFixed(1)+'%';
+        document.getElementById('barA').style.width = (100*a/max).toFixed(1)+'%';
+        const dAbs = a-g;
+        const dPct = g>0 ? (dAbs/g*100) : null;
+        const cls  = dAbs>0 ? 'pos' : (dAbs<0 ? 'neg' : 'neu');
+        const elA  = document.getElementById('deltaAbs');
+        const elP  = document.getElementById('deltaPct');
+        elA.className = 'delta-big '+(cls==='neu'?'neu':cls);
+        elP.className = 'delta-big '+(cls==='neu'?'neu':cls);
+        elA.textContent = (dAbs===0) ? '± 0' : ( (dAbs>0?'+ ':'− ')+fmt(Math.abs(dAbs)) );
+        elP.textContent = (dPct==null) ? '—' : ( (dPct>0?'+':'') + dPct.toFixed(3) + '%'); // 3 decimales
+      }
+
+      function renderVsOficial(){
+        const g = sums.grilla || 0;
+        const a = sums.alturas || 0;
+        const target = OFICIAL_2025;
+
+        const set = (idA,idP, delta) => {
+          const abs = Math.abs(delta);
+          const pct = target ? (delta/target*100) : null;
+          const cls = delta===0 ? 'neu' : (delta>0 ? 'pos' : 'neg');
+          const signAbs = delta>0 ? '+ ' : (delta<0 ? '− ' : '± ');
+          const signPct = delta>0 ? '+' : '';
+          const elAbs = document.getElementById(idA);
+          const elPct = document.getElementById(idP);
+          elAbs.className = `delta-big ${cls}`;
+          elPct.className = `delta-big ${cls}`;
+          elAbs.textContent = `${signAbs}${fmt(abs)}`;
+          elPct.textContent = pct==null ? '—' : `${signPct}${pct.toFixed(3)}%`; // 3 decimales
+        };
+
+        set('gVsOffAbs','gVsOffPct', g - target);
+        set('aVsOffAbs','aVsOffPct', a - target);
+      }
+
+      /* ====== Heat points (faltaba) ====== */
+      function seedHeatPoints(polys){
+        const out=[];
+        for(const ft of polys){
+          const p = propsFrom(ft);
+          if(!p || !(p.pob>0)) continue;
+          let c;
+          try{
+            if(window.turf && turf.pointOnFeature){
+              c = turf.pointOnFeature(ft).geometry.coordinates;
+            }else{
+              // Centroidito simple como fallback
+              let sx=0, sy=0, n=0;
+              traverse(ft.geometry.coordinates,(x,y)=>{sx+=x; sy+=y; n++;});
+              c=[sx/n, sy/n];
+            }
+          }catch{continue;}
+          out.push({type:'Feature',geometry:{type:'Point',coordinates:c},properties:{w:p.pob}});
+        }
+        return out;
+      }
+
+      /* ====== Render HOVER / POPUP (faltaba) ====== */
+      function renderBlockStats(p){
+        const pob = (p?.pob!=null)? fmt(p.pob) : '—';
+        const area= (p?.area>0)? fmt(p.area) : '—';
+        const dens= (p?.dens_m2!=null)? (p.dens_m2.toFixed(3)) : '—'; // dens con 3 decimales
+        return `
+          <div class="stats">
+            <div class="stat"><div class="lbl">Población</div><div class="val">${pob}</div></div>
+            <div class="stat"><div class="lbl">Área (m²)</div><div class="val">${area}</div></div>
+            <div class="stat"><div class="lbl">Densidad</div><div class="val">${dens}</div></div>
+          </div>
+        `;
+      }
+      function renderHoverCard(ft, mode){
+        const p = propsFrom(ft);
+        const color = mode==='grilla'?COLOR_G:COLOR_A;
+        return `
+          <div class="h-top">
+            <div class="h-title">Manzana ${p?.id ?? '—'}</div>
+            <span class="h-badge" style="border-color:${color};">Método: ${mode==='grilla'?'Grilla':'Alturas'}</span>
+          </div>
+          ${renderBlockStats(p)}
+        `;
+      }
+      function renderCompareHover(g,a){
+        const pg = g? propsFrom(g): null;
+        const pa = a? propsFrom(a): null;
+        return `
+          <div class="h-top"><div class="h-title">Comparación por manzana</div></div>
+          <div class="h-compare">
+            <div class="col">
+              <div class="hdr"><span class="dot" style="background:${COLOR_G}"></span>Grilla</div>
+              ${renderBlockStats(pg)}
+            </div>
+            <div class="col">
+              <div class="hdr"><span class="dot" style="background:${COLOR_A}"></span>Alturas</div>
+              ${renderBlockStats(pa)}
+            </div>
+          </div>
+        `;
+      }
+      function renderPopup(ft, mode){
+        const p = propsFrom(ft);
+        return `
+          <div class="pop-head">
+            <span class="pop-tag">${mode==='grilla'?'Grilla':'Alturas'}</span>
+            <div class="pop-title">Manzana ${p?.id ?? '—'}</div>
+          </div>
+          ${renderBlockStats(p)}
+          <div class="divider"></div>
+          <table class="tbl">
+            <tr><td class="key">ID</td><td>${p?.id ?? '—'}</td></tr>
+            <tr><td class="key">Población</td><td>${p?.pob!=null?fmt(p.pob):'—'}</td></tr>
+            <tr><td class="key">Área (m²)</td><td>${p?.area>0?fmt(p.area):'—'}</td></tr>
+            <tr><td class="key">Densidad (hab/m²)</td><td>${p?.dens_m2!=null?p.dens_m2.toFixed(3):'—'}</td></tr>
+          </table>
+        `;
+      }
+      function renderComparePopup(g,a){
+        return `
+          <div class="pop-head"><div class="pop-title">Comparación por manzana</div></div>
+          ${renderCompareHover(g,a)}
+        `;
+      }
+    }
+  </script>
+</body>
+</html>
